@@ -213,7 +213,7 @@ jobs:
       # Codecov merges uploads per flag server-side, so each suite uploads
       # its own lcov under the shared "integration" flag.
       - name: Upload coverage to Codecov
-        if: ${{ github.event_name != 'merge_group' && secrets.CODECOV_TOKEN != '' }}
+        if: ${{ github.event_name != 'merge_group' && github.repository == 'pgdogdev/pgdog' }}
         uses: codecov/codecov-action@v4
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

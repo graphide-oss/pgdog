@@ -81,7 +81,7 @@ jobs:
           ls -lh lcov.info
       # Requires CODECOV_TOKEN secret for upload
       - uses: codecov/codecov-action@v4
-        if: ${{ github.event_name != 'merge_group' && secrets.CODECOV_TOKEN != '' }}
+        if: ${{ github.event_name != 'merge_group' && github.repository == 'pgdogdev/pgdog' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
