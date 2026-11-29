@@ -20,16 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 1, shard: 1/10 }
-          - { name: 2, shard: 2/10 }
-          - { name: 3, shard: 3/10 }
-          - { name: 4, shard: 4/10 }
-          - { name: 5, shard: 5/10 }
-          - { name: 6, shard: 6/10 }
-          - { name: 7, shard: 7/10 }
-          - { name: 8, shard: 8/10 }
-          - { name: 9, shard: 9/10 }
-          - { name: 10, shard: 10/10 }
+          - { name: 1, shard: 1/5 }
+          - { name: 2, shard: 2/5 }
+          - { name: 3, shard: 3/5 }
+          - { name: 4, shard: 4/5 }
+          - { name: 5, shard: 5/5 }
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
@@ -37,6 +32,7 @@ jobs:
           prefix-key: "v3-graphide"
           shared-key: coverage
       - name: Run tests with coverage
+        shell: bash
         run: |
           set -euo pipefail
           cargo llvm-cov clean --workspace
