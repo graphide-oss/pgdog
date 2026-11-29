@@ -12,25 +12,83 @@ on:
 
 jobs:
   coverage:
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     timeout-minutes: 60
-    container:
-      image: ghcr.io/pgdogdev/pgdog-ci:v5
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 1, shard: 1/5 }
-          - { name: 2, shard: 2/5 }
-          - { name: 3, shard: 3/5 }
-          - { name: 4, shard: 4/5 }
-          - { name: 5, shard: 5/5 }
+          - { name: 1, shard: 1/8 }
+          - { name: 2, shard: 2/8 }
+          - { name: 3, shard: 3/8 }
+          - { name: 4, shard: 4/8 }
+          - { name: 5, shard: 5/8 }
+          - { name: 6, shard: 6/8 }
+          - { name: 7, shard: 7/8 }
+          - { name: 8, shard: 8/8 }
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Rust toolchain and CI tools
+        id: tools-cache
+        uses: actions/cache@v4
         with:
-          prefix-key: "v3-graphide"
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo/bin/cargo-nextest
+            ~/.cargo/bin/cargo-llvm-cov
+            ~/.local/ci-tools
+          key: pgdog-unit-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Setup Rust toolchain and CI tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/bin" "$HOME/.local/ci-tools"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/ci-tools" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$HOME/.local/ci-tools:$PATH"
+
+          if ! rustup toolchain list | grep -q '^1\.96'; then
+            rustup toolchain install 1.96 --profile minimal --component llvm-tools-preview
+          fi
+          if ! command -v cargo-nextest >/dev/null 2>&1; then
+            curl -LsSf "https://get.nexte.st/0.9.78/linux" | tar zxf - -C "$HOME/.cargo/bin"
+          fi
+          if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
+            curl -LsSf "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.6.10/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+              | tar zxf - -C "$HOME/.cargo/bin"
+          fi
+          if [[ ! -x "$HOME/.local/ci-tools/mold" ]]; then
+            curl -LsSf "https://github.com/rui314/mold/releases/download/v2.37.1/mold-2.37.1-x86_64-linux.tar.gz" \
+              | tar zxf - -C "$HOME/.local/ci-tools" --strip-components=2 --wildcards '*/bin/mold'
+          fi
+          for bin in toxiproxy-server toxiproxy-cli; do
+            if [[ ! -x "$HOME/.local/ci-tools/${bin}" ]]; then
+              curl -fsSL --retry 5 -o "$HOME/.local/ci-tools/${bin}" \
+                "https://github.com/Shopify/toxiproxy/releases/download/v2.12.0/${bin}-linux-amd64"
+              chmod +x "$HOME/.local/ci-tools/${bin}"
+            fi
+          done
+          sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
+          sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-server" /usr/local/bin/toxiproxy-server
+          sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-cli" /usr/local/bin/toxiproxy-cli
+      - id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "v4-bare-debug0"
           shared-key: coverage
+      - name: Install native build deps on cache miss
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs=(bison flex libclang-dev libicu-dev libreadline-dev libpq-dev libssl-dev pkg-config)
+          if ! dpkg -s "${pkgs[@]}" >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+          fi
       - name: Run tests with coverage
         shell: bash
         run: |
@@ -54,22 +112,25 @@ jobs:
           serial = { max-threads = 1 }
 
           [[profile.default.overrides]]
-          filter = 'package(pgdog) & !(test(/^frontend::router::parser::/) | test(/^frontend::regex_parser::/))'
+          filter = 'package(pgdog) & !(test(/^frontend::router::parser::/) | test(/^frontend::regex_parser::/) | test(/^net::messages::/))'
           test-group = 'serial'
           NEXTEST
 
           (
-            sudo tee /etc/postgresql/18/main/conf.d/99-ci.conf >/dev/null <<'PGCONF'
-          fsync = off
-          full_page_writes = off
-          max_connections = 1000
-          max_prepared_transactions = 1000
-          wal_level = logical
-          max_worker_processes = 64
-          max_wal_senders = 32
-          max_replication_slots = 32
-          max_active_replication_origins = 32
-          PGCONF
+            PSQL_VERSION=$(ls /etc/postgresql | sort -V | tail -n1)
+            {
+              echo "fsync = off"
+              echo "full_page_writes = off"
+              echo "max_connections = 1000"
+              echo "max_prepared_transactions = 1000"
+              echo "wal_level = logical"
+              echo "max_worker_processes = 64"
+              echo "max_wal_senders = 32"
+              echo "max_replication_slots = 32"
+              if [[ "$PSQL_VERSION" -ge 18 ]]; then
+                echo "max_active_replication_origins = 32"
+              fi
+            } | sudo tee "/etc/postgresql/${PSQL_VERSION}/main/conf.d/99-ci.conf" >/dev/null
             bash integration/ci/setup.sh --with-toxi
           ) > /tmp/pg-setup.log 2>&1 &
           SETUP_PID=$!
@@ -104,21 +165,54 @@ jobs:
           fail_ci_if_error: false
 
   doc-tests:
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     timeout-minutes: 30
-    container:
-      image: ghcr.io/pgdogdev/pgdog-ci:v5
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Rust toolchain and mold
+        id: tools-cache
+        uses: actions/cache@v4
         with:
-          prefix-key: "unit-v3-graphide"
+          path: |
+            ~/.rustup/toolchains
+            ~/.local/ci-tools
+          key: pgdog-doctest-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Setup Rust toolchain and mold
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/ci-tools"
+          if ! rustup toolchain list | grep -q '^1\.96'; then
+            rustup toolchain install 1.96 --profile minimal --component llvm-tools-preview
+          fi
+          if [[ ! -x "$HOME/.local/ci-tools/mold" ]]; then
+            curl -LsSf "https://github.com/rui314/mold/releases/download/v2.37.1/mold-2.37.1-x86_64-linux.tar.gz" \
+              | tar zxf - -C "$HOME/.local/ci-tools" --strip-components=2 --wildcards '*/bin/mold'
+          fi
+          sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
+      - id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "unit-v4-bare-debug0"
           shared-key: doc-tests
+      - name: Install native build deps on cache miss
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs=(bison flex libclang-dev libicu-dev libreadline-dev libpq-dev libssl-dev pkg-config)
+          if ! dpkg -s "${pkgs[@]}" >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+          fi
       - run: cargo test --doc
 
   tests:
     needs: [coverage, doc-tests]
     if: always()
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-4
     steps:
       - run: test "${{ needs.coverage.result }}" = "success" && test "${{ needs.doc-tests.result }}" = "success"
