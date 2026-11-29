@@ -140,7 +140,8 @@ jobs:
             } | sudo tee "/etc/postgresql/${PSQL_VERSION}/main/conf.d/99-ci.conf" >/dev/null
             sudo sed -i -E 's/^(local[[:space:]]+.*)(peer|md5|scram-sha-256)/\1trust/' "/etc/postgresql/${PSQL_VERSION}/main/pg_hba.conf"
             sudo pg_ctlcluster "$PSQL_VERSION" main restart
-            psql -U postgres -c "CREATE ROLE \"$(id -un)\" SUPERUSER LOGIN;" || true
+            psql -U postgres -d postgres -c "CREATE ROLE \"$(id -un)\" SUPERUSER LOGIN;" || true
+            psql -U postgres -d postgres -c "CREATE DATABASE \"$(id -un)\";" || true
             bash integration/setup.sh
             bash integration/toxi/setup.sh
           ) > /tmp/pg-setup.log 2>&1 &
