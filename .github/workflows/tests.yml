@@ -37,16 +37,31 @@ jobs:
           set -euo pipefail
           cargo llvm-cov clean --workspace
           eval "$(cargo llvm-cov show-env --export-prefix)"
+          export CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target/llvm-cov-target"
+          export CARGO_LLVM_COV_TARGET_DIR="${GITHUB_WORKSPACE}/target/llvm-cov-target"
           export RUSTFLAGS="${RUSTFLAGS} --cfg tokio_unstable -C link-dead-code -C link-arg=--ld-path=/usr/bin/mold"
-          LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE//%p-%m_%c/%4m}"
-          export LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE//%p-%m/%4m}"
-          echo "Using LLVM_PROFILE_FILE=${LLVM_PROFILE_FILE}"
+          export LLVM_PROFILE_FILE="${GITHUB_WORKSPACE}/target/llvm-cov-target/pgdog-%4m.profraw"
+          mkdir -p "${CARGO_TARGET_DIR}"
+          rm -f "${CARGO_TARGET_DIR}"/*.profraw "${CARGO_TARGET_DIR}"/*.profdata
+
+          cat > /tmp/nextest-ci.toml <<'NEXTEST'
+          [profile.default]
+          slow-timeout = { period = "15s", terminate-after = 10 }
+          fail-fast = false
+          default-filter = "not package(integration_tests_rust)"
+
+          [test-groups]
+          serial = { max-threads = 1 }
+
+          [[profile.default.overrides]]
+          filter = 'package(pgdog) & !(test(/^frontend::router::parser::/) | test(/^frontend::regex_parser::/))'
+          test-group = 'serial'
+          NEXTEST
 
           (
             sudo tee /etc/postgresql/18/main/conf.d/99-ci.conf >/dev/null <<'PGCONF'
           fsync = off
           full_page_writes = off
-          synchronous_commit = off
           max_connections = 1000
           max_prepared_transactions = 1000
           wal_level = logical
@@ -59,7 +74,7 @@ jobs:
           ) > /tmp/pg-setup.log 2>&1 &
           SETUP_PID=$!
 
-          cargo nextest run --no-run \
+          cargo nextest run --config-file /tmp/nextest-ci.toml --no-run \
             -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
 
           if ! wait "$SETUP_PID"; then
@@ -67,12 +82,14 @@ jobs:
             exit 1
           fi
 
-          cargo nextest run --no-fail-fast --test-threads=1 \
-            --partition count:${{ matrix.shard }} \
+          cargo nextest run --config-file /tmp/nextest-ci.toml --no-fail-fast \
+            --test-threads=num-cpus \
+            --partition hash:${{ matrix.shard }} \
             -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
       - name: Generate coverage report
         if: ${{ github.event_name != 'merge_group' }}
         run: |
+          ls -lh "${GITHUB_WORKSPACE}/target/llvm-cov-target"/*.profraw
           cargo llvm-cov report --lcov --output-path lcov.info
           ls -lh lcov.info
       # Requires CODECOV_TOKEN secret for upload
