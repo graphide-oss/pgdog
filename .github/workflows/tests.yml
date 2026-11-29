@@ -18,19 +18,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 1, shard: 1/8 }
-          - { name: 2, shard: 2/8 }
-          - { name: 3, shard: 3/8 }
-          - { name: 4, shard: 4/8 }
-          - { name: 5, shard: 5/8 }
-          - { name: 6, shard: 6/8 }
-          - { name: 7, shard: 7/8 }
-          - { name: 8, shard: 8/8 }
+          - { name: 1, shard: 1/10 }
+          - { name: 2, shard: 2/10 }
+          - { name: 3, shard: 3/10 }
+          - { name: 4, shard: 4/10 }
+          - { name: 5, shard: 5/10 }
+          - { name: 6, shard: 6/10 }
+          - { name: 7, shard: 7/10 }
+          - { name: 8, shard: 8/10 }
+          - { name: 9, shard: 9/10 }
+          - { name: 10, shard: 10/10 }
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: "256"
+      CARGO_PROFILE_DEV_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@v6
+      - name: Compute unit-test binary cache key
+        id: bin-key
+        shell: bash
+        run: echo "key=pgdog-unit-bins-v1-${{ runner.os }}-${{ runner.arch }}-$(bash integration/ci/cache-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: Restore compiled unit test archive
+        id: unit-bins
+        uses: actions/cache/restore@v4
+        with:
+          path: target/pgdog-unit.tar.zst
+          key: ${{ steps.bin-key.outputs.key }}
       - name: Cache Rust toolchain and CI tools
         id: tools-cache
         uses: actions/cache@v4
@@ -74,18 +88,14 @@ jobs:
           sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
           sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-server" /usr/local/bin/toxiproxy-server
           sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-cli" /usr/local/bin/toxiproxy-cli
-      - name: Ensure writable target dir
-        shell: bash
-        run: |
-          mkdir -p "${GITHUB_WORKSPACE}/target" || sudo mkdir -p "${GITHUB_WORKSPACE}/target"
-          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
       - id: rust-cache
+        if: steps.unit-bins.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "v5-bare-debug0"
           shared-key: coverage-bare
       - name: Install native build deps on cache miss
-        if: steps.rust-cache.outputs.cache-hit != 'true'
+        if: steps.unit-bins.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -98,16 +108,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo mkdir -p "${GITHUB_WORKSPACE}/target/llvm-cov-target"
-          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
-          cargo llvm-cov clean --workspace
+          if [[ ! -d "${GITHUB_WORKSPACE}/target" ]]; then
+            mkdir -p "${GITHUB_WORKSPACE}/target"
+          elif [[ ! -w "${GITHUB_WORKSPACE}/target" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
+          fi
+          mkdir -p "${GITHUB_WORKSPACE}/target/llvm-cov-target"
+          rm -f "${GITHUB_WORKSPACE}/target/llvm-cov-target"/*.profraw "${GITHUB_WORKSPACE}/target/llvm-cov-target"/*.profdata
+
           eval "$(cargo llvm-cov show-env --export-prefix)"
           export CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target/llvm-cov-target"
           export CARGO_LLVM_COV_TARGET_DIR="${GITHUB_WORKSPACE}/target/llvm-cov-target"
           export RUSTFLAGS="${RUSTFLAGS} --cfg tokio_unstable -C link-dead-code -C link-arg=--ld-path=/usr/bin/mold"
           export LLVM_PROFILE_FILE="${GITHUB_WORKSPACE}/target/llvm-cov-target/pgdog-%4m.profraw"
-          mkdir -p "${CARGO_TARGET_DIR}"
-          rm -f "${CARGO_TARGET_DIR}"/*.profraw "${CARGO_TARGET_DIR}"/*.profdata
 
           cat > /tmp/nextest-ci.toml <<'NEXTEST'
           [profile.default]
@@ -147,24 +160,41 @@ jobs:
           ) > /tmp/pg-setup.log 2>&1 &
           SETUP_PID=$!
 
-          cargo nextest run --config-file /tmp/nextest-ci.toml --no-run \
-            -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
+          if [[ "${{ steps.unit-bins.outputs.cache-hit }}" != "true" ]]; then
+            cargo nextest archive --config-file /tmp/nextest-ci.toml \
+              --archive-file "${GITHUB_WORKSPACE}/target/pgdog-unit.tar.zst" \
+              -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
+          fi
 
           if ! wait "$SETUP_PID"; then
             cat /tmp/pg-setup.log
             exit 1
           fi
 
-          cargo nextest run --config-file /tmp/nextest-ci.toml --no-fail-fast \
+          cargo nextest run --config-file /tmp/nextest-ci.toml \
+            --archive-file "${GITHUB_WORKSPACE}/target/pgdog-unit.tar.zst" \
+            --extract-to /tmp/nextest-extracted \
+            --workspace-remap "${GITHUB_WORKSPACE}" \
+            --no-fail-fast \
             --test-threads=num-cpus \
-            --partition hash:${{ matrix.shard }} \
-            -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
+            --partition hash:${{ matrix.shard }}
+      - name: Save compiled unit test archive
+        if: steps.unit-bins.outputs.cache-hit != 'true' && matrix.name == 1
+        uses: actions/cache/save@v4
+        with:
+          path: target/pgdog-unit.tar.zst
+          key: ${{ steps.bin-key.outputs.key }}
       - name: Generate coverage report
         if: ${{ github.event_name != 'merge_group' }}
+        shell: bash
         run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/target/llvm-cov-target/debug/deps"
+          find /tmp/nextest-extracted -path '*/deps/*' -type f -executable -exec cp -n {} "${GITHUB_WORKSPACE}/target/llvm-cov-target/debug/deps/" \;
           ls -lh "${GITHUB_WORKSPACE}/target/llvm-cov-target"/*.profraw
           cargo llvm-cov report --lcov --output-path lcov.info
           ls -lh lcov.info
+          echo "LCOV DA lines: $(grep -c '^DA:' lcov.info)"
       # Requires CODECOV_TOKEN secret for upload
       - uses: codecov/codecov-action@v4
         if: ${{ github.event_name != 'merge_group' && github.repository == 'pgdogdev/pgdog' }}
@@ -205,11 +235,6 @@ jobs:
               | tar zxf - -C "$HOME/.local/ci-tools" --strip-components=2 --wildcards '*/bin/mold'
           fi
           sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
-      - name: Ensure writable target dir
-        shell: bash
-        run: |
-          mkdir -p "${GITHUB_WORKSPACE}/target" || sudo mkdir -p "${GITHUB_WORKSPACE}/target"
-          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -226,8 +251,9 @@ jobs:
             sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
           fi
       - run: |
-          sudo mkdir -p "${GITHUB_WORKSPACE}/target"
-          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
+          if [[ -d "${GITHUB_WORKSPACE}/target" && ! -w "${GITHUB_WORKSPACE}/target" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
+          fi
           cargo test --doc
 
   tests:
