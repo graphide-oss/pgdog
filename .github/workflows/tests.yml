@@ -77,8 +77,8 @@ jobs:
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: "v4-bare-debug0"
-          shared-key: coverage
+          prefix-key: "v5-bare-debug0"
+          shared-key: coverage-bare
       - name: Install native build deps on cache miss
         if: steps.rust-cache.outputs.cache-hit != 'true'
         shell: bash
@@ -196,8 +196,8 @@ jobs:
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: "unit-v4-bare-debug0"
-          shared-key: doc-tests
+          prefix-key: "unit-v5-bare-debug0"
+          shared-key: doc-tests-bare
       - name: Install native build deps on cache miss
         if: steps.rust-cache.outputs.cache-hit != 'true'
         shell: bash
