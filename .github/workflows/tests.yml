@@ -74,6 +74,11 @@ jobs:
           sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
           sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-server" /usr/local/bin/toxiproxy-server
           sudo ln -sf "$HOME/.local/ci-tools/toxiproxy-cli" /usr/local/bin/toxiproxy-cli
+      - name: Ensure writable target dir
+        shell: bash
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/target" || sudo mkdir -p "${GITHUB_WORKSPACE}/target"
+          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -93,6 +98,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo mkdir -p "${GITHUB_WORKSPACE}/target/llvm-cov-target"
+          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
           cargo llvm-cov clean --workspace
           eval "$(cargo llvm-cov show-env --export-prefix)"
           export CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target/llvm-cov-target"
@@ -193,6 +200,11 @@ jobs:
               | tar zxf - -C "$HOME/.local/ci-tools" --strip-components=2 --wildcards '*/bin/mold'
           fi
           sudo ln -sf "$HOME/.local/ci-tools/mold" /usr/bin/mold
+      - name: Ensure writable target dir
+        shell: bash
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/target" || sudo mkdir -p "${GITHUB_WORKSPACE}/target"
+          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -208,7 +220,10 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
           fi
-      - run: cargo test --doc
+      - run: |
+          sudo mkdir -p "${GITHUB_WORKSPACE}/target"
+          sudo chown -R "$(id -u):$(id -g)" "${GITHUB_WORKSPACE}/target"
+          cargo test --doc
 
   tests:
     needs: [coverage, doc-tests]
