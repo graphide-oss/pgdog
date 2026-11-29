@@ -14,6 +14,7 @@ env:
   REGISTRY: ghcr.io
 jobs:
   build:
+    if: github.repository == 'pgdogdev/pgdog'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

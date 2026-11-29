@@ -14,10 +14,11 @@ on:
       - ".github/workflows/fmt.yml"
       - "**/*.rs"
       - "integration/**"
+  workflow_dispatch:
 
 jobs:
   fmt:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     container:
       image: ghcr.io/pgdogdev/pgdog-ci:v5
     steps:

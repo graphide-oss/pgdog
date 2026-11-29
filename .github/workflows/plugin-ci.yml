@@ -14,10 +14,11 @@ on:
       - ".github/workflows/plugin-ci.yml"
       - "integration/ci/**"
       - "**/*.rs"
+  workflow_dispatch:
 
 jobs:
   plugin-unit-tests:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     continue-on-error: true
     timeout-minutes: 30
     container:

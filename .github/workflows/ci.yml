@@ -7,10 +7,11 @@ on:
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     container:
       image: ghcr.io/pgdogdev/pgdog-ci:v5
     steps:
@@ -45,7 +46,7 @@ jobs:
           key: ${{ steps.cache-key.outputs.key }}
 
   ci:
-    runs-on: ${{ matrix.runner || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: graphide-linux-x64-16
     needs: [build]
     timeout-minutes: 10
     container:
@@ -212,7 +213,7 @@ jobs:
       # Codecov merges uploads per flag server-side, so each suite uploads
       # its own lcov under the shared "integration" flag.
       - name: Upload coverage to Codecov
-        if: ${{ github.event_name != 'merge_group' }}
+        if: ${{ github.event_name != 'merge_group' && secrets.CODECOV_TOKEN != '' }}
         uses: codecov/codecov-action@v4
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -225,6 +226,6 @@ jobs:
     name: All Integration Tests Passed
     needs: ci
     if: always()
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     steps:
     - run: test "${{ needs.ci.result }}" = "success"

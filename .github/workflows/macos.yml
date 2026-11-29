@@ -17,6 +17,7 @@ on:
 
 jobs:
   macos:
+    if: github.repository == 'pgdogdev/pgdog'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6

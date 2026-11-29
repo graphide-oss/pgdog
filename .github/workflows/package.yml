@@ -24,6 +24,7 @@ env:
   RUNTIME_BASE: ghcr.io/${{ github.repository }}-base-runtime:latest
 jobs:
   build:
+    if: github.repository == 'pgdogdev/pgdog'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

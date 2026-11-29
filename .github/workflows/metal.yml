@@ -33,7 +33,8 @@ env:
 jobs:
   enqueue:
     if: >-
-      github.event_name == 'pull_request'
+      github.repository == 'pgdogdev/pgdog'
+      && github.event_name == 'pull_request'
       && github.event.action != 'labeled'
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04

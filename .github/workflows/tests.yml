@@ -2,15 +2,17 @@ name: tests
 on:
   push:
     branches:
+      - main
       - main-ent
   pull_request:
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
+  workflow_dispatch:
 
 jobs:
   coverage:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     timeout-minutes: 60
     container:
       image: ghcr.io/pgdogdev/pgdog-ci:v5
@@ -18,29 +20,68 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 1, shard: 1/3 }
-          - { name: 2, shard: 2/3 }
-          - { name: 3, shard: 3/3 }
+          - { name: 1, shard: 1/10 }
+          - { name: 2, shard: 2/10 }
+          - { name: 3, shard: 3/10 }
+          - { name: 4, shard: 4/10 }
+          - { name: 5, shard: 5/10 }
+          - { name: 6, shard: 6/10 }
+          - { name: 7, shard: 7/10 }
+          - { name: 8, shard: 8/10 }
+          - { name: 9, shard: 9/10 }
+          - { name: 10, shard: 10/10 }
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: "v2" # Change this when updating tooling
+          prefix-key: "v3-graphide"
           shared-key: coverage
-      - name: Setup PostgreSQL
-        run: bash integration/ci/setup.sh --with-toxi
       - name: Run tests with coverage
-        env:
-          RUSTFLAGS: "--cfg tokio_unstable -C link-dead-code"
         run: |
+          set -euo pipefail
           cargo llvm-cov clean --workspace
-          cargo llvm-cov nextest --no-report --no-fail-fast --test-threads=1 --partition count:${{ matrix.shard }} --filter-expr "package(pgdog) | package(pgdog-config) | package(pgdog-vector) | package(pgdog-stats) | package(pgdog-postgres-types)"
+          eval "$(cargo llvm-cov show-env --export-prefix)"
+          export RUSTFLAGS="${RUSTFLAGS} --cfg tokio_unstable -C link-dead-code -C link-arg=--ld-path=/usr/bin/mold"
+          LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE//%p-%m_%c/%4m}"
+          export LLVM_PROFILE_FILE="${LLVM_PROFILE_FILE//%p-%m/%4m}"
+          echo "Using LLVM_PROFILE_FILE=${LLVM_PROFILE_FILE}"
+
+          (
+            sudo tee /etc/postgresql/18/main/conf.d/99-ci.conf >/dev/null <<'PGCONF'
+          fsync = off
+          full_page_writes = off
+          synchronous_commit = off
+          max_connections = 1000
+          max_prepared_transactions = 1000
+          wal_level = logical
+          max_worker_processes = 64
+          max_wal_senders = 32
+          max_replication_slots = 32
+          max_active_replication_origins = 32
+          PGCONF
+            bash integration/ci/setup.sh --with-toxi
+          ) > /tmp/pg-setup.log 2>&1 &
+          SETUP_PID=$!
+
+          cargo nextest run --no-run \
+            -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
+
+          if ! wait "$SETUP_PID"; then
+            cat /tmp/pg-setup.log
+            exit 1
+          fi
+
+          cargo nextest run --no-fail-fast --test-threads=1 \
+            --partition count:${{ matrix.shard }} \
+            -p pgdog -p pgdog-config -p pgdog-vector -p pgdog-stats -p pgdog-postgres-types
       - name: Generate coverage report
         if: ${{ github.event_name != 'merge_group' }}
-        run: cargo llvm-cov report --lcov --output-path lcov.info
+        run: |
+          cargo llvm-cov report --lcov --output-path lcov.info
+          ls -lh lcov.info
       # Requires CODECOV_TOKEN secret for upload
       - uses: codecov/codecov-action@v4
-        if: ${{ github.event_name != 'merge_group' }}
+        if: ${{ github.event_name != 'merge_group' && secrets.CODECOV_TOKEN != '' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
@@ -50,7 +91,7 @@ jobs:
           fail_ci_if_error: false
 
   doc-tests:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     timeout-minutes: 30
     container:
       image: ghcr.io/pgdogdev/pgdog-ci:v5
@@ -58,13 +99,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: "unit-v2"
+          prefix-key: "unit-v3-graphide"
           shared-key: doc-tests
       - run: cargo test --doc
 
   tests:
     needs: [coverage, doc-tests]
     if: always()
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: graphide-linux-x64-16
     steps:
       - run: test "${{ needs.coverage.result }}" = "success" && test "${{ needs.doc-tests.result }}" = "success"
